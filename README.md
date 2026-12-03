@@ -4,7 +4,21 @@ External QMK Userspace repository for the **Massdrop/Drop CTRL v1** (`massdrop/c
 
 ## Customizations (`keyboards/massdrop/ctrl/keymaps/ghost_keyboard`)
 - **Caps Lock → Layer 2 (`MO(2)`):** Hold Caps Lock for a WASD arrow cluster (`W`/`A`/`S`/`D` → `Up`/`Left`/`Down`/`Right`, plus `N` → `NK_TOGG`).
-- **Trimmed RGB Matrix effects (`config.h`):** Undefines all keyboard-level RGB Matrix animations except `ENABLE_RGB_MATRIX_SOLID_REACTIVE_SIMPLE` (without modifying QMK core files).
+- **Delayed Solid Reactive RGB (`DELAYED_SOLID_REACTIVE`, default mode):** Keypresses stay dark during a configurable **1s–10s** wait (default **2s**), then light up in your configured HSV color and smoothly fade out. Tracks up to 128 queued key hits so fast typing across a 10-second delay is never dropped.
+- **Trimmed RGB Matrix effects (`config.h`):** Keeps only `SOLID_COLOR`, `SOLID_REACTIVE_SIMPLE` (instant), and `DELAYED_SOLID_REACTIVE` (delayed).
+
+## RGB & Delay Key Combos (`Fn` = `MO(1)`, right of Right Alt)
+
+| Combo | Action |
+| :--- | :--- |
+| `Fn + -` | Decrease reactive delay (`-1s`, min `1s`) — flashes keys `1`..`N` to show setting |
+| `Fn + =` | Increase reactive delay (`+1s`, max `10s`) — flashes keys `1`..`N` to show setting |
+| `Fn + R` / `Fn + F` | Hue up / down (change color) |
+| `Fn + T` / `Fn + G` | Saturation up / down |
+| `Fn + W` / `Fn + S` | Brightness up / down |
+| `Fn + E` / `Fn + Q` | Fade speed faster / slower |
+| `Fn + D` / `Fn + A` | Cycle mode (Delayed Reactive / Instant Reactive / Solid Color) |
+| `Fn + Z` | Cycle RGB zones (All → Keylights → Underglow → Off) |
 
 ## Building Firmware
 

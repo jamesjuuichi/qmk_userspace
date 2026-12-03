@@ -1,14 +1,162 @@
 #include QMK_KEYBOARD_H
+#include <lib/lib8tion/lib8tion.h>
 
 enum ctrl_keycodes {
-    U_T_AUTO = SAFE_RANGE, //USB Extra Port Toggle Auto Detect / Always Active
-    U_T_AGCR,              //USB Toggle Automatic GCR control
-    DBG_TOG,               //DEBUG Toggle On / Off
-    DBG_MTRX,              //DEBUG Toggle Matrix Prints
-    DBG_KBD,               //DEBUG Toggle Keyboard Prints
-    DBG_MOU,               //DEBUG Toggle Mouse Prints
-    MD_BOOT,               //Restart into bootloader after hold timeout
+    U_T_AUTO = SAFE_RANGE, // USB Extra Port Toggle Auto Detect / Always Active
+    U_T_AGCR,              // USB Toggle Automatic GCR control
+    DBG_TOG,               // DEBUG Toggle On / Off
+    DBG_MTRX,              // DEBUG Toggle Matrix Prints
+    DBG_KBD,               // DEBUG Toggle Keyboard Prints
+    DBG_MOU,               // DEBUG Toggle Mouse Prints
+    MD_BOOT,               // Restart into bootloader after hold timeout
+    DLY_DEC,               // Decrease reactive LED feedback delay (down to 1s)
+    DLY_INC,               // Increase reactive LED feedback delay (up to 10s)
 };
+
+// -----------------------------------------------------------------------------
+// Delayed solid reactive RGB state (1s - 10s configurable wait before light-up)
+// -----------------------------------------------------------------------------
+#define DELAY_MIN_SEC           1
+#define DELAY_MAX_SEC           10
+#define DELAY_DEFAULT_SEC       2
+#define USER_CONFIG_MAGIC       0xA5
+#define DELAY_HISTORY_SIZE      128
+#define DELAY_INDICATOR_MS      1200
+#define NUM_ROW_FIRST_LED_INDEX 17 // Key '1' on Massdrop CTRL (1..0 are LEDs 17..26)
+
+typedef union {
+    uint32_t raw;
+    struct {
+        uint8_t magic;
+        uint8_t delay_sec;
+    };
+} user_config_t;
+
+typedef struct {
+    uint32_t press_time;
+    uint8_t  led_index;
+    bool     active;
+} delayed_hit_t;
+
+static user_config_t user_config;
+static delayed_hit_t delayed_hits[DELAY_HISTORY_SIZE];
+static uint8_t       delayed_hit_head       = 0;
+static bool          delay_indicator_active = false;
+static uint32_t      delay_indicator_timer  = 0;
+
+static void delayed_reactive_record_hit(uint8_t row, uint8_t col) {
+    uint8_t led_index = g_led_config.matrix_co[row][col];
+    if (led_index == NO_LED || led_index >= RGB_MATRIX_LED_COUNT) {
+        return;
+    }
+
+    delayed_hits[delayed_hit_head].press_time = timer_read32();
+    delayed_hits[delayed_hit_head].led_index  = led_index;
+    delayed_hits[delayed_hit_head].active     = true;
+    delayed_hit_head                          = (delayed_hit_head + 1) % DELAY_HISTORY_SIZE;
+}
+
+static void show_delay_indicator(void) {
+    delay_indicator_active = true;
+    delay_indicator_timer  = timer_read32();
+}
+
+void eeconfig_init_user(void) {
+    user_config.raw       = 0;
+    user_config.magic     = USER_CONFIG_MAGIC;
+    user_config.delay_sec = DELAY_DEFAULT_SEC;
+    eeconfig_update_user(user_config.raw);
+}
+
+void keyboard_post_init_user(void) {
+    user_config.raw = eeconfig_read_user();
+    if (user_config.magic != USER_CONFIG_MAGIC || user_config.delay_sec < DELAY_MIN_SEC || user_config.delay_sec > DELAY_MAX_SEC) {
+        user_config.raw       = 0;
+        user_config.magic     = USER_CONFIG_MAGIC;
+        user_config.delay_sec = DELAY_DEFAULT_SEC;
+        eeconfig_update_user(user_config.raw);
+    }
+}
+
+bool delayed_reactive_render(effect_params_t *params) {
+    RGB_MATRIX_USE_LIMITS(led_min, led_max);
+
+    uint32_t now      = timer_read32();
+    uint32_t delay_ms = (uint32_t)user_config.delay_sec * 1000UL;
+    uint8_t  speed_p1 = qadd8(rgb_matrix_config.speed, 1);
+    uint16_t max_tick = 65535 / speed_p1;
+    uint32_t total_ms = delay_ms + (uint32_t)max_tick;
+
+    // Retire fully faded hits once at the start of each full LED scan frame.
+    if (params->iter == 0) {
+        for (uint8_t k = 0; k < DELAY_HISTORY_SIZE; k++) {
+            if (delayed_hits[k].active) {
+                uint32_t elapsed = (uint32_t)(now - delayed_hits[k].press_time);
+                if (elapsed >= total_ms) {
+                    delayed_hits[k].active = false;
+                }
+            }
+        }
+    }
+
+    for (uint8_t i = led_min; i < led_max; i++) {
+        RGB_MATRIX_TEST_LED_FLAGS();
+
+        uint16_t best_tick = max_tick;
+        for (uint8_t k = 0; k < DELAY_HISTORY_SIZE; k++) {
+            if (delayed_hits[k].active && delayed_hits[k].led_index == i) {
+                uint32_t elapsed = (uint32_t)(now - delayed_hits[k].press_time);
+                if (elapsed >= delay_ms) {
+                    uint32_t post_delay = elapsed - delay_ms;
+                    if (post_delay < best_tick) {
+                        best_tick = (uint16_t)post_delay;
+                    }
+                }
+            }
+        }
+
+        if (best_tick >= max_tick) {
+            rgb_matrix_set_color(i, 0, 0, 0);
+        } else {
+            HSV      hsv    = rgb_matrix_config.hsv;
+            uint16_t offset = scale16by8(best_tick, speed_p1);
+            hsv.v           = scale8(255 - offset, hsv.v);
+            RGB rgb         = hsv_to_rgb(hsv);
+            rgb_matrix_set_color(i, rgb.r, rgb.g, rgb.b);
+        }
+    }
+
+    return rgb_matrix_check_finished_leds(led_max);
+}
+
+bool rgb_matrix_indicators_advanced_user(uint8_t led_min, uint8_t led_max) {
+    if (!delay_indicator_active) {
+        return true;
+    }
+
+    if (timer_elapsed32(delay_indicator_timer) >= DELAY_INDICATOR_MS) {
+        delay_indicator_active = false;
+        return true;
+    }
+
+    HSV hsv = rgb_matrix_config.hsv;
+    if (hsv.v < 64) {
+        hsv.v = 64;
+    }
+    RGB rgb = hsv_to_rgb(hsv);
+
+    // Light up keys '1' through '0' (LEDs 17..26) to indicate delay_sec (1s..10s).
+    for (uint8_t step = 0; step < DELAY_MAX_SEC; step++) {
+        uint8_t led = NUM_ROW_FIRST_LED_INDEX + step;
+        if (step < user_config.delay_sec) {
+            RGB_MATRIX_INDICATOR_SET_COLOR(led, rgb.r, rgb.g, rgb.b);
+        } else {
+            RGB_MATRIX_INDICATOR_SET_COLOR(led, 0, 0, 0);
+        }
+    }
+
+    return true;
+}
 
 const uint16_t PROGMEM keymaps[][MATRIX_ROWS][MATRIX_COLS] = {
     [0] = LAYOUT(
@@ -21,7 +169,7 @@ const uint16_t PROGMEM keymaps[][MATRIX_ROWS][MATRIX_COLS] = {
     ),
     [1] = LAYOUT(
         _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______,            KC_MUTE, _______, _______,
-        _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______,   KC_MPLY, KC_MSTP, KC_VOLU,
+        _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, DLY_DEC, DLY_INC, _______,   KC_MPLY, KC_MSTP, KC_VOLU,
         _______, RGB_SPD, RGB_VAI, RGB_SPI, RGB_HUI, RGB_SAI, _______, U_T_AUTO,U_T_AGCR,_______, _______, _______, _______, _______,   KC_MPRV, KC_MNXT, KC_VOLD,
         _______, RGB_RMOD,RGB_VAD, RGB_MOD, RGB_HUD, RGB_SAD, _______, _______, _______, _______, _______, _______, _______,
         _______, RGB_TOG, _______, _______, _______, MD_BOOT, NK_TOGG, _______, _______, _______, _______, _______,                              _______,
@@ -35,16 +183,6 @@ const uint16_t PROGMEM keymaps[][MATRIX_ROWS][MATRIX_COLS] = {
         _______, _______, _______, _______, _______, _______, NK_TOGG, _______, _______, _______, _______, _______,                              _______,
         _______, _______, _______,                   _______,                            _______, _______, _______, _______,            _______, _______, _______
     ),
-    /*
-    [X] = LAYOUT(
-        _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______,            _______, _______, _______,
-        _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______,   _______, _______, _______,
-        _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______,   _______, _______, _______,
-        _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______,
-        _______, _______, _______, _______, _______, _______, NK_TOGG, _______, _______, _______, _______, _______,                              _______,
-        _______, _______, _______,                   _______,                            _______, _______, _______, _______,            _______, _______, _______
-    ),
-    */
 };
 
 #define MODS_SHIFT  (get_mods() & MOD_MASK_SHIFT)
@@ -54,7 +192,29 @@ const uint16_t PROGMEM keymaps[][MATRIX_ROWS][MATRIX_COLS] = {
 bool process_record_user(uint16_t keycode, keyrecord_t *record) {
     static uint32_t key_timer;
 
+    if (record->event.pressed && keycode != DLY_DEC && keycode != DLY_INC) {
+        delayed_reactive_record_hit(record->event.key.row, record->event.key.col);
+    }
+
     switch (keycode) {
+        case DLY_DEC:
+            if (record->event.pressed) {
+                if (user_config.delay_sec > DELAY_MIN_SEC) {
+                    user_config.delay_sec--;
+                    eeconfig_update_user(user_config.raw);
+                }
+                show_delay_indicator();
+            }
+            return false;
+        case DLY_INC:
+            if (record->event.pressed) {
+                if (user_config.delay_sec < DELAY_MAX_SEC) {
+                    user_config.delay_sec++;
+                    eeconfig_update_user(user_config.raw);
+                }
+                show_delay_indicator();
+            }
+            return false;
         case U_T_AUTO:
             if (record->event.pressed && MODS_SHIFT && MODS_CTRL) {
                 TOGGLE_FLAG_AND_PRINT(usb_extra_manual, "USB extra port manual mode");
@@ -121,6 +281,6 @@ bool process_record_user(uint16_t keycode, keyrecord_t *record) {
             }
             return false;
         default:
-            return true; //Process all other keycodes normally
+            return true; // Process all other keycodes normally
     }
 }

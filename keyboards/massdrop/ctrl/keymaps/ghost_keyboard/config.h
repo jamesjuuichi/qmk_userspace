@@ -1,5 +1,8 @@
 #pragma once
 
+// Boot into the custom delayed solid reactive mode by default.
+#define RGB_MATRIX_DEFAULT_MODE RGB_MATRIX_CUSTOM_DELAYED_SOLID_REACTIVE
+
 // Disable all RGB Matrix effects enabled by keyboards/massdrop/ctrl/config.h
 // except ENABLE_RGB_MATRIX_SOLID_REACTIVE_SIMPLE.
 #undef ENABLE_RGB_MATRIX_ALPHAS_MODS
