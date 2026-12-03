@@ -1,10 +1,10 @@
 #pragma once
 
-// Boot into the custom delayed solid reactive mode by default.
-#define RGB_MATRIX_DEFAULT_MODE RGB_MATRIX_CUSTOM_DELAYED_SOLID_REACTIVE
+// Boot into the custom GHOST_REACTIVE mode by default.
+#define RGB_MATRIX_DEFAULT_MODE RGB_MATRIX_CUSTOM_GHOST_REACTIVE
 
-// Disable all RGB Matrix effects enabled by keyboards/massdrop/ctrl/config.h
-// except ENABLE_RGB_MATRIX_SOLID_REACTIVE_SIMPLE.
+// Disable all stock RGB Matrix effects enabled by keyboards/massdrop/ctrl/config.h
+// (replaced by our custom GHOST_REACTIVE effect).
 #undef ENABLE_RGB_MATRIX_ALPHAS_MODS
 #undef ENABLE_RGB_MATRIX_GRADIENT_UP_DOWN
 #undef ENABLE_RGB_MATRIX_GRADIENT_LEFT_RIGHT
@@ -36,6 +36,7 @@
 #undef ENABLE_RGB_MATRIX_PIXEL_FRACTAL
 #undef ENABLE_RGB_MATRIX_TYPING_HEATMAP
 #undef ENABLE_RGB_MATRIX_DIGITAL_RAIN
+#undef ENABLE_RGB_MATRIX_SOLID_REACTIVE_SIMPLE
 #undef ENABLE_RGB_MATRIX_SOLID_REACTIVE
 #undef ENABLE_RGB_MATRIX_SOLID_REACTIVE_WIDE
 #undef ENABLE_RGB_MATRIX_SOLID_REACTIVE_MULTIWIDE

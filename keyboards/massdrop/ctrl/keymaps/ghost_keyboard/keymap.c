@@ -96,7 +96,7 @@ void keyboard_post_init_user(void) {
     }
 }
 
-bool delayed_reactive_render(effect_params_t *params) {
+bool ghost_reactive_render(effect_params_t *params) {
     RGB_MATRIX_USE_LIMITS(led_min, led_max);
 
     uint32_t now      = timer_read32();

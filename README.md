@@ -4,12 +4,12 @@ External QMK Userspace repository for the **Massdrop/Drop CTRL v1** (`massdrop/c
 
 ## Customizations (`keyboards/massdrop/ctrl/keymaps/ghost_keyboard`)
 - **Caps Lock → Layer 2 (`MO(2)`):** Hold Caps Lock for a WASD arrow cluster (`W`/`A`/`S`/`D` → `Up`/`Left`/`Down`/`Right`, plus `N` → `NK_TOGG`).
-- **Delayed Solid / Rainbow Reactive RGB (`DELAYED_SOLID_REACTIVE`, default mode):**
-  - Keypresses stay dark during a configurable **1s–10s** wait (default **2s**), then light up and smoothly fade out. Tracks up to 128 queued key hits so fast typing across a 10-second delay is never dropped.
+- **Ghost Reactive RGB (`GHOST_REACTIVE`, default mode):**
+  - Replaces stock `SOLID_REACTIVE_SIMPLE` with a configurable **1s–10s** delayed reactive effect (default **2s**). Tracks up to 128 queued key hits so fast typing across a 10-second delay is never dropped.
   - **Solid Color vs Rainbow Clock switch (`Fn + X`):**
     - **Solid Color:** Uses your configured Hue (`Fn + R/F`), Saturation (`Fn + T/G`), Brightness (`Fn + W/S`), and Fade Speed (`Fn + E/Q`).
     - **Rainbow Clock:** A continuous clock cycles through the hue wheel (~10.2s per full loop) at full saturation; each keypress snapshots the clock's current hue and lights up with that recorded color after the delay (only Brightness and Fade Speed apply).
-- **Trimmed RGB Matrix effects (`config.h`):** Keeps only `SOLID_COLOR`, `SOLID_REACTIVE_SIMPLE` (instant), and `DELAYED_SOLID_REACTIVE` (delayed solid/rainbow).
+- **Trimmed RGB Matrix effects (`config.h`):** Disables all stock animations, keeping only `GHOST_REACTIVE` and built-in `SOLID_COLOR`.
 
 ## RGB & Delay Key Combos (`Fn` = `MO(1)`, right of Right Alt)
 
@@ -22,7 +22,7 @@ External QMK Userspace repository for the **Massdrop/Drop CTRL v1** (`massdrop/c
 | `Fn + T` / `Fn + G` | Saturation up / down *(Solid Color mode)* |
 | `Fn + W` / `Fn + S` | Brightness up / down *(both modes)* |
 | `Fn + E` / `Fn + Q` | Fade speed faster / slower *(both modes)* |
-| `Fn + D` / `Fn + A` | Cycle mode (Delayed Reactive / Instant Reactive / Solid Color) |
+| `Fn + D` / `Fn + A` | Cycle mode (`GHOST_REACTIVE` / `SOLID_COLOR`) |
 | `Fn + Z` | Cycle RGB zones (All → Keylights → Underglow → Off) |
 
 ## Building Firmware
