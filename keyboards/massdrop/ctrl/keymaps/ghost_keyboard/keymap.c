@@ -11,38 +11,52 @@ enum ctrl_keycodes {
     MD_BOOT,               // Restart into bootloader after hold timeout
     DLY_DEC,               // Decrease reactive LED feedback delay (down to 1s)
     DLY_INC,               // Increase reactive LED feedback delay (up to 10s)
+    RNB_TOG,               // Toggle Solid Color vs Rainbow Clock mode
 };
 
 // -----------------------------------------------------------------------------
-// Delayed solid reactive RGB state (1s - 10s configurable wait before light-up)
+// Delayed solid/rainbow reactive RGB (1s - 10s wait before light-up)
 // -----------------------------------------------------------------------------
 #define DELAY_MIN_SEC           1
 #define DELAY_MAX_SEC           10
 #define DELAY_DEFAULT_SEC       2
 #define USER_CONFIG_MAGIC       0xA5
 #define DELAY_HISTORY_SIZE      128
-#define DELAY_INDICATOR_MS      1200
+#define INDICATOR_DURATION_MS   1200
+#define RAINBOW_CLOCK_MS_STEP   40 // ~10.2s for full 0..255 hue cycle
 #define NUM_ROW_FIRST_LED_INDEX 17 // Key '1' on Massdrop CTRL (1..0 are LEDs 17..26)
+
+typedef enum {
+    INDICATOR_NONE = 0,
+    INDICATOR_DELAY,
+    INDICATOR_COLOR_MODE,
+} indicator_mode_t;
 
 typedef union {
     uint32_t raw;
     struct {
         uint8_t magic;
         uint8_t delay_sec;
+        uint8_t rainbow_mode;
     };
 } user_config_t;
 
 typedef struct {
     uint32_t press_time;
     uint8_t  led_index;
+    uint8_t  hue;
     bool     active;
 } delayed_hit_t;
 
-static user_config_t user_config;
-static delayed_hit_t delayed_hits[DELAY_HISTORY_SIZE];
-static uint8_t       delayed_hit_head       = 0;
-static bool          delay_indicator_active = false;
-static uint32_t      delay_indicator_timer  = 0;
+static user_config_t    user_config;
+static delayed_hit_t    delayed_hits[DELAY_HISTORY_SIZE];
+static uint8_t          delayed_hit_head = 0;
+static indicator_mode_t indicator_mode   = INDICATOR_NONE;
+static uint32_t         indicator_timer  = 0;
+
+static uint8_t get_rainbow_clock_hue(uint32_t now) {
+    return (uint8_t)((now / RAINBOW_CLOCK_MS_STEP) & 0xFF);
+}
 
 static void delayed_reactive_record_hit(uint8_t row, uint8_t col) {
     uint8_t led_index = g_led_config.matrix_co[row][col];
@@ -50,30 +64,34 @@ static void delayed_reactive_record_hit(uint8_t row, uint8_t col) {
         return;
     }
 
-    delayed_hits[delayed_hit_head].press_time = timer_read32();
+    uint32_t now = timer_read32();
+    delayed_hits[delayed_hit_head].press_time = now;
     delayed_hits[delayed_hit_head].led_index  = led_index;
+    delayed_hits[delayed_hit_head].hue        = get_rainbow_clock_hue(now);
     delayed_hits[delayed_hit_head].active     = true;
     delayed_hit_head                          = (delayed_hit_head + 1) % DELAY_HISTORY_SIZE;
 }
 
-static void show_delay_indicator(void) {
-    delay_indicator_active = true;
-    delay_indicator_timer  = timer_read32();
+static void trigger_indicator(indicator_mode_t mode) {
+    indicator_mode  = mode;
+    indicator_timer = timer_read32();
 }
 
 void eeconfig_init_user(void) {
-    user_config.raw       = 0;
-    user_config.magic     = USER_CONFIG_MAGIC;
-    user_config.delay_sec = DELAY_DEFAULT_SEC;
+    user_config.raw          = 0;
+    user_config.magic        = USER_CONFIG_MAGIC;
+    user_config.delay_sec    = DELAY_DEFAULT_SEC;
+    user_config.rainbow_mode = 0;
     eeconfig_update_user(user_config.raw);
 }
 
 void keyboard_post_init_user(void) {
     user_config.raw = eeconfig_read_user();
-    if (user_config.magic != USER_CONFIG_MAGIC || user_config.delay_sec < DELAY_MIN_SEC || user_config.delay_sec > DELAY_MAX_SEC) {
-        user_config.raw       = 0;
-        user_config.magic     = USER_CONFIG_MAGIC;
-        user_config.delay_sec = DELAY_DEFAULT_SEC;
+    if (user_config.magic != USER_CONFIG_MAGIC || user_config.delay_sec < DELAY_MIN_SEC || user_config.delay_sec > DELAY_MAX_SEC || user_config.rainbow_mode > 1) {
+        user_config.raw          = 0;
+        user_config.magic        = USER_CONFIG_MAGIC;
+        user_config.delay_sec    = DELAY_DEFAULT_SEC;
+        user_config.rainbow_mode = 0;
         eeconfig_update_user(user_config.raw);
     }
 }
@@ -103,6 +121,7 @@ bool delayed_reactive_render(effect_params_t *params) {
         RGB_MATRIX_TEST_LED_FLAGS();
 
         uint16_t best_tick = max_tick;
+        uint8_t  best_hue  = rgb_matrix_config.hsv.h;
         for (uint8_t k = 0; k < DELAY_HISTORY_SIZE; k++) {
             if (delayed_hits[k].active && delayed_hits[k].led_index == i) {
                 uint32_t elapsed = (uint32_t)(now - delayed_hits[k].press_time);
@@ -110,6 +129,7 @@ bool delayed_reactive_render(effect_params_t *params) {
                     uint32_t post_delay = elapsed - delay_ms;
                     if (post_delay < best_tick) {
                         best_tick = (uint16_t)post_delay;
+                        best_hue  = delayed_hits[k].hue;
                     }
                 }
             }
@@ -118,7 +138,16 @@ bool delayed_reactive_render(effect_params_t *params) {
         if (best_tick >= max_tick) {
             rgb_matrix_set_color(i, 0, 0, 0);
         } else {
-            HSV      hsv    = rgb_matrix_config.hsv;
+            HSV hsv;
+            if (user_config.rainbow_mode) {
+                // Rainbow clock mode: recorded hue + full saturation; only brightness & fade speed apply.
+                hsv.h = best_hue;
+                hsv.s = 255;
+                hsv.v = rgb_matrix_config.hsv.v;
+            } else {
+                // Solid color mode: full user HSV (hue, saturation, brightness) & fade speed.
+                hsv = rgb_matrix_config.hsv;
+            }
             uint16_t offset = scale16by8(best_tick, speed_p1);
             hsv.v           = scale8(255 - offset, hsv.v);
             RGB rgb         = hsv_to_rgb(hsv);
@@ -130,25 +159,39 @@ bool delayed_reactive_render(effect_params_t *params) {
 }
 
 bool rgb_matrix_indicators_advanced_user(uint8_t led_min, uint8_t led_max) {
-    if (!delay_indicator_active) {
+    if (indicator_mode == INDICATOR_NONE) {
         return true;
     }
 
-    if (timer_elapsed32(delay_indicator_timer) >= DELAY_INDICATOR_MS) {
-        delay_indicator_active = false;
+    if (timer_elapsed32(indicator_timer) >= INDICATOR_DURATION_MS) {
+        indicator_mode = INDICATOR_NONE;
         return true;
     }
 
-    HSV hsv = rgb_matrix_config.hsv;
-    if (hsv.v < 64) {
-        hsv.v = 64;
+    uint8_t val = rgb_matrix_config.hsv.v;
+    if (val < 64) {
+        val = 64;
     }
-    RGB rgb = hsv_to_rgb(hsv);
 
-    // Light up keys '1' through '0' (LEDs 17..26) to indicate delay_sec (1s..10s).
+    uint8_t lit_count = (indicator_mode == INDICATOR_DELAY) ? user_config.delay_sec : DELAY_MAX_SEC;
+
+    // Light up keys '1' through '0' (LEDs 17..26):
+    // - INDICATOR_DELAY: 1..delay_sec bar in current color mode (solid or rainbow)
+    // - INDICATOR_COLOR_MODE: full 1..0 row in rainbow spectrum (rainbow ON) or solid color (rainbow OFF)
     for (uint8_t step = 0; step < DELAY_MAX_SEC; step++) {
         uint8_t led = NUM_ROW_FIRST_LED_INDEX + step;
-        if (step < user_config.delay_sec) {
+        if (step < lit_count) {
+            HSV hsv;
+            if (user_config.rainbow_mode) {
+                hsv.h = (uint8_t)(step * 25);
+                hsv.s = 255;
+                hsv.v = val;
+            } else {
+                hsv.h = rgb_matrix_config.hsv.h;
+                hsv.s = rgb_matrix_config.hsv.s;
+                hsv.v = val;
+            }
+            RGB rgb = hsv_to_rgb(hsv);
             RGB_MATRIX_INDICATOR_SET_COLOR(led, rgb.r, rgb.g, rgb.b);
         } else {
             RGB_MATRIX_INDICATOR_SET_COLOR(led, 0, 0, 0);
@@ -172,7 +215,7 @@ const uint16_t PROGMEM keymaps[][MATRIX_ROWS][MATRIX_COLS] = {
         _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, DLY_DEC, DLY_INC, _______,   KC_MPLY, KC_MSTP, KC_VOLU,
         _______, RGB_SPD, RGB_VAI, RGB_SPI, RGB_HUI, RGB_SAI, _______, U_T_AUTO,U_T_AGCR,_______, _______, _______, _______, _______,   KC_MPRV, KC_MNXT, KC_VOLD,
         _______, RGB_RMOD,RGB_VAD, RGB_MOD, RGB_HUD, RGB_SAD, _______, _______, _______, _______, _______, _______, _______,
-        _______, RGB_TOG, _______, _______, _______, MD_BOOT, NK_TOGG, _______, _______, _______, _______, _______,                              _______,
+        _______, RGB_TOG, RNB_TOG, _______, _______, MD_BOOT, NK_TOGG, _______, _______, _______, _______, _______,                              _______,
         _______, _______, _______,                   _______,                            _______, _______, _______, _______,            _______, _______, _______
     ),
     [2] = LAYOUT(
@@ -192,7 +235,7 @@ const uint16_t PROGMEM keymaps[][MATRIX_ROWS][MATRIX_COLS] = {
 bool process_record_user(uint16_t keycode, keyrecord_t *record) {
     static uint32_t key_timer;
 
-    if (record->event.pressed && keycode != DLY_DEC && keycode != DLY_INC) {
+    if (record->event.pressed && keycode != DLY_DEC && keycode != DLY_INC && keycode != RNB_TOG) {
         delayed_reactive_record_hit(record->event.key.row, record->event.key.col);
     }
 
@@ -203,7 +246,7 @@ bool process_record_user(uint16_t keycode, keyrecord_t *record) {
                     user_config.delay_sec--;
                     eeconfig_update_user(user_config.raw);
                 }
-                show_delay_indicator();
+                trigger_indicator(INDICATOR_DELAY);
             }
             return false;
         case DLY_INC:
@@ -212,7 +255,14 @@ bool process_record_user(uint16_t keycode, keyrecord_t *record) {
                     user_config.delay_sec++;
                     eeconfig_update_user(user_config.raw);
                 }
-                show_delay_indicator();
+                trigger_indicator(INDICATOR_DELAY);
+            }
+            return false;
+        case RNB_TOG:
+            if (record->event.pressed) {
+                user_config.rainbow_mode = user_config.rainbow_mode ? 0 : 1;
+                eeconfig_update_user(user_config.raw);
+                trigger_indicator(INDICATOR_COLOR_MODE);
             }
             return false;
         case U_T_AUTO:
